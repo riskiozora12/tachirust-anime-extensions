@@ -1,0 +1,60 @@
+import groovy.json.JsonSlurper
+import java.io.FileInputStream
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+val meta = JsonSlurper().parse(file("extension.json")) as Map<*, *>
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) FileInputStream(f).use { load(it) }
+}
+
+android {
+    namespace = meta["pkg"] as String
+    compileSdk = 36
+    defaultConfig {
+        applicationId = meta["pkg"] as String
+        minSdk = 21
+        targetSdk = 36
+        versionCode = (meta["versionCode"] as Number).toInt()
+        versionName = "16.${meta["versionCode"]}"
+    }
+    signingConfigs {
+        create("release") {
+            val store = System.getenv("SIGNING_KEYSTORE_PATH") ?: keystoreProps.getProperty("storeFile")
+            if (!store.isNullOrBlank()) {
+                storeFile = file(store)
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD") ?: keystoreProps.getProperty("storePassword")
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: keystoreProps.getProperty("keyAlias")
+                keyPassword = System.getenv("SIGNING_KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
+                .takeIf { it.storeFile != null } ?: signingConfigs.getByName("debug")
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+}
+
+dependencies {
+    implementation(project(":lib-anime"))
+    compileOnly(kotlin("stdlib"))
+    compileOnly("com.github.aniyomiorg:extensions-lib:v16")
+    compileOnly("com.squareup.okhttp3:okhttp:5.5.1")
+    compileOnly("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    compileOnly("org.jsoup:jsoup:1.24.1")
+    compileOnly("com.github.mihonapp:injekt:91edab2317")
+    compileOnly("androidx.preference:preference-ktx:1.2.1")
+}
