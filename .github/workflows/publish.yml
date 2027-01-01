@@ -36,6 +36,7 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           python3 tools/generate_modules.py
+          chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
       - name: Assemble catalog
         env:
