@@ -84,14 +84,14 @@ abstract class IdAnimeSource : AnimeHttpSource() {
     protected fun genreFilter(genres: List<Pair<String, String>>): AnimeFilterList {
         if (genres.isEmpty()) return AnimeFilterList()
         return AnimeFilterList(
-            AnimeFilter.Group(
-                "Genre",
-                genres.map { GenreCheckBox(it.first, it.second) },
-            ),
+            GenreGroup(genres.map { GenreCheckBox(it.first, it.second) }),
         )
     }
 
     class GenreCheckBox(name: String, val slug: String) : AnimeFilter.CheckBox(name)
+
+    class GenreGroup(boxes: List<GenreCheckBox>) :
+        AnimeFilter.Group<GenreCheckBox>("Genre", boxes)
 
     protected fun selectedGenres(filters: AnimeFilterList): List<String> {
         val group = filters.filterIsInstance<AnimeFilter.Group<*>>().firstOrNull() ?: return emptyList()
