@@ -46,8 +46,10 @@ class Samehadaku : IdAnimeSource() {
                 url = path
                 title = element.selectFirst(".data .title h2")?.text()?.takeIf { it.isNotBlank() }
                     ?: link.attr("title")
-                thumbnail_url = element.selectFirst("img.anmsa")?.imgUrl()
-                    ?: element.selectFirst("img")?.imgUrl()
+                thumbnail_url = coverUrl(
+                    element.selectFirst("img.anmsa")?.imgUrl()
+                        ?: element.selectFirst("img")?.imgUrl(),
+                )
             }
         }.distinctBy { it.url }
         val hasNext = document.select("a:has(#nextpagination)").isNotEmpty()
@@ -67,9 +69,11 @@ class Samehadaku : IdAnimeSource() {
                 ?.removeSuffix(" Sub Indo")?.takeIf { it.isNotBlank() } ?: anime.title
             // Pertahankan thumbnail listing yang ringan; full-size
             // detail jadi background saja.
-            thumbnail_url = anime.thumbnail_url ?: document.select("img").firstOrNull {
-                it.attr("alt").equals(title, ignoreCase = true)
-            }?.imgUrl()
+            thumbnail_url = coverUrl(
+                anime.thumbnail_url ?: document.select("img").firstOrNull {
+                    it.attr("alt").equals(title, ignoreCase = true)
+                }?.imgUrl(),
+            )
             background_url = document.select("img").firstOrNull {
                 it.attr("alt").equals(title, ignoreCase = true)
             }?.imgUrl() ?: thumbnail_url
@@ -116,7 +120,6 @@ class Samehadaku : IdAnimeSource() {
                     hosterName = element.selectFirst("span")?.text()?.trim()
                         ?.takeIf { it.isNotBlank() } ?: "Server",
                     internalData = absUrl(episode.url),
-                    lazy = true,
                 )
             }
         if (hosters.isEmpty()) throw Exception("Tidak ada server video di halaman episode Samehadaku")
@@ -128,9 +131,10 @@ class Samehadaku : IdAnimeSource() {
         return when {
             u.contains(".mp4") || u.contains(".m3u8") -> 0
             u.contains("pixel" + "drain") -> 1
-            u.contains("file" + "don") -> 2
-            u.contains("blog" + "ger") || u.contains("me" + "ga.nz") -> 4
-            else -> 3
+            u.contains("sametv") -> 2
+            u.contains("file" + "don") -> 3
+            u.contains("blog" + "ger") || u.contains("me" + "ga.nz") -> 5
+            else -> 4
         }
     }
 
@@ -195,6 +199,10 @@ class Samehadaku : IdAnimeSource() {
             if (sametv.isNotEmpty()) {
                 return sametv.sortedBy { if (it.second == "mp4") 0 else 1 }.map { it.first }
             }
+        }
+        if (hosterUrl.contains("file" + "don")) {
+            val filedon = extractFiledonVideos(html, hoster.hosterName, hosterUrl)
+            if (filedon.isNotEmpty()) return filedon
         }
         if (hosterUrl.contains("blog" + "ger")) {
             val blogger = extractBloggerVideos(html, hoster.hosterName, hosterUrl)

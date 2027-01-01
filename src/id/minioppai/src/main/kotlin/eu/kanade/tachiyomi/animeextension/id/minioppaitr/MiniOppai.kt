@@ -65,8 +65,10 @@ class MiniOppai : IdAnimeSource() {
                 url = path
                 title = link.selectFirst(".tt h2")?.text()?.takeIf { it.isNotBlank() }
                     ?: link.attr("title")
-                thumbnail_url = (link.selectFirst(".limit img")?.imgUrl()
-                    ?: link.selectFirst("img")?.imgUrl()).fixThumb()
+                thumbnail_url = coverUrl(
+                    (link.selectFirst(".limit img")?.imgUrl()
+                        ?: link.selectFirst("img")?.imgUrl()).fixThumb(),
+                )
             }
         }.distinctBy { it.url }
         val hasNext = document.select("a.next, .pagination a:contains(Selanjutnya)")
@@ -85,8 +87,10 @@ class MiniOppai : IdAnimeSource() {
             url = anime.url
             title = document.selectFirst(".infox h1.entry-title")?.text()
                 ?.takeIf { it.isNotBlank() } ?: anime.title
-            thumbnail_url = document.selectFirst(".thumb img")?.imgUrl().fixThumb()
-                ?: anime.thumbnail_url
+            thumbnail_url = coverUrl(
+                document.selectFirst(".thumb img")?.imgUrl().fixThumb()
+                    ?: anime.thumbnail_url,
+            )
             description = document.selectFirst(".entry-content[itemprop=description]")
                 ?.text()
             genre = document.select(".genxed a[href*=/genres/]")
@@ -127,7 +131,6 @@ class MiniOppai : IdAnimeSource() {
                     hosterUrl = link.attr("href"),
                     hosterName = "Pixeldrain $quality".trim(),
                     internalData = "pixeldrain",
-                    lazy = true,
                 )
             }
         }
@@ -145,7 +148,6 @@ class MiniOppai : IdAnimeSource() {
                 hosterUrl = absUrl(iframe),
                 hosterName = option.text().trim().takeIf { it.isNotBlank() } ?: "Mirror",
                 internalData = "mirror",
-                lazy = true,
             )
         }
         if (hosters.isEmpty()) {
@@ -154,7 +156,6 @@ class MiniOppai : IdAnimeSource() {
                     hosterUrl = absUrl(iframe.attr("src")),
                     hosterName = "Player",
                     internalData = "mirror",
-                    lazy = true,
                 )
             }
         }

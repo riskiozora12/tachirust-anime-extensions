@@ -70,7 +70,7 @@ class Oploverz : IdAnimeSource() {
     private fun JSONObject.toAnime(): SAnime = SAnime.create().apply {
         url = "/series/${optString("slug")}"
         title = optString("title")
-        thumbnail_url = optString("poster").takeIf { it.isNotBlank() }
+        thumbnail_url = coverUrl(optString("poster").takeIf { it.isNotBlank() })
         background_url = thumbnail_url
         description = optString("description").takeIf { it.isNotBlank() }
         genre = optJSONArray("genres")?.let { array ->
@@ -137,7 +137,6 @@ class Oploverz : IdAnimeSource() {
             Hoster(
                 hosterUrl = url,
                 hosterName = item.optString("source").takeIf { it.isNotBlank() } ?: "Server",
-                lazy = true,
             )
         }.sortedBy { if (it.hosterUrl.contains("file" + "don")) 0 else 1 }
         if (hosters.isEmpty()) throw Exception("Tidak ada server video di episode Oploverz")
@@ -150,20 +149,8 @@ class Oploverz : IdAnimeSource() {
             val blogger = extractBloggerVideos(html, hoster.hosterName, hoster.hosterUrl)
             if (blogger.isNotEmpty()) return blogger
         }
-        // Filedon: data-page JSON props.url = mp4 langsung bertanda tangan.
-        val unescaped = html.replace("&quot;", "\"").replace("\\/", "/")
-        val propsUrl = Regex(""""url"\s*:\s*"(https?://[^"]+\.mp4[^"]*)"""")
-            .find(unescaped)?.groupValues?.get(1)?.replace("&amp;", "&")
-        if (!propsUrl.isNullOrBlank()) {
-            return listOf(
-                Video(
-                    videoUrl = propsUrl,
-                    videoTitle = hoster.hosterName,
-                    headers = videoHeaders(hoster.hosterUrl),
-                    initialized = true,
-                ),
-            )
-        }
+        val filedon = extractFiledonVideos(html, hoster.hosterName, hoster.hosterUrl)
+        if (filedon.isNotEmpty()) return filedon
         val direct = extractDirectVideos(html, hoster.hosterName, hoster.hosterUrl)
         if (direct.isNotEmpty()) return direct
         throw Exception("Server ${hoster.hosterName} tidak memberi URL video langsung")

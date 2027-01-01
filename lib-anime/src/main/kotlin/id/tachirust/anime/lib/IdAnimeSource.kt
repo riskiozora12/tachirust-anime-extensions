@@ -31,6 +31,11 @@ abstract class IdAnimeSource : AnimeHttpSource() {
     override val versionId: Int = 2
     override val supportsLatest: Boolean = true
 
+    // Related dari extension tidak diimplementasikan; tanpa ini basis
+    // aplikasi mengklaim mendukung lalu melempar UnsupportedOperationException
+    // tiap halaman detail dibuka. Related lewat pencarian tetap jalan.
+    override val supportsRelatedAnimes: Boolean = false
+
     /**
      * Header sumber dipakai aplikasi juga untuk memuat cover
      * (AnimeImageFetcher memakai source.headers). Tanpa Referer,
@@ -78,6 +83,19 @@ abstract class IdAnimeSource : AnimeHttpSource() {
         val srcset = attr("srcset").trim()
         if (srcset.isNotBlank()) return absUrl(srcset.split(",").first().trim().split(" ").first())
         return null
+    }
+
+
+    /**
+     * Cover dengan penanda versi: Coil di aplikasi memakai thumbnail_url
+     * sebagai diskCacheKey, jadi URL yang sama akan terus memakai cache
+     * gambar lama (termasuk yang gagal/blank) walau extension sudah
+     * diperbaiki. Query penanda memaksa unduh ulang sekali.
+     */
+    protected fun coverUrl(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        if (url.contains("tr=")) return url
+        return url + if (url.contains("?")) "&tr=3" else "?tr=3"
     }
 
     protected fun encode(query: String): String = URLEncoder.encode(query, "UTF-8")
@@ -193,6 +211,27 @@ abstract class IdAnimeSource : AnimeHttpSource() {
                 )
             }
             .toList()
+    }
+
+
+    /**
+     * Extractor Filedon: data-page JSON props.url = file langsung
+     * bertanda tangan. Isinya bisa .mkv, bukan cuma .mp4 — regex media
+     * polos melewatkannya dan hoster dianggap mati.
+     */
+    protected fun extractFiledonVideos(html: String, title: String, referer: String): List<Video> {
+        val unescaped = html.replace("&quot;", "\"").replace("\\/", "/")
+        val url = Regex(""""url"\s*:\s*"(https?://[^"]+\.(?:mp4|mkv|m3u8)[^"]*)"""")
+            .find(unescaped)?.groupValues?.get(1)?.replace("&amp;", "&")
+            ?: return emptyList()
+        return listOf(
+            Video(
+                videoUrl = url,
+                videoTitle = title,
+                headers = videoHeaders(referer),
+                initialized = true,
+            ),
+        )
     }
 
     protected fun videoHeaders(referer: String): Headers = Headers.Builder()

@@ -58,7 +58,7 @@ class AnimeIndo : IdAnimeSource() {
                 title = img?.attr("alt")?.takeIf { it.isNotBlank() }
                     ?: element.parent()?.selectFirst("h3")?.text()
                     ?: path.substringAfterLast("/")
-                thumbnail_url = img?.imgUrl()
+                thumbnail_url = coverUrl(img?.imgUrl())
             }
         }
         // Sidebar "top this week" ikut tertangkap di halaman detail/search;
@@ -71,9 +71,11 @@ class AnimeIndo : IdAnimeSource() {
         return SAnime.create().apply {
             url = anime.url
             title = document.selectFirst("h1")?.text()?.takeIf { it.isNotBlank() } ?: anime.title
-            val poster = document.selectFirst("img[src*=/uploads/poster/]")?.imgUrl()
+            val poster = document.selectFirst("img[data-src*=image.tmdb.org]")?.imgUrl()
+                ?: document.selectFirst("meta[property=og:image]")
+                    ?.attr("content")?.takeIf { it.isNotBlank() }?.let { absUrl(it) }
                 ?: anime.thumbnail_url
-            thumbnail_url = poster
+            thumbnail_url = coverUrl(poster)
             background_url = document.selectFirst("meta[property=og:image]")
                 ?.attr("content")?.takeIf { it.isNotBlank() }?.let { absUrl(it) }
                 ?: poster
@@ -132,7 +134,6 @@ class AnimeIndo : IdAnimeSource() {
                 hosterUrl = match.groupValues[3],
                 hosterName = match.groupValues[1],
                 internalData = match.groupValues[2],
-                lazy = true,
             )
         }.toList()
         if (hosters.isEmpty()) {
