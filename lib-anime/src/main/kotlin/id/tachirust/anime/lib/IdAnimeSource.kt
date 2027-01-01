@@ -246,11 +246,6 @@ abstract class IdAnimeSource : AnimeHttpSource() {
     override fun animeDetailsParse(response: Response): SAnime = throw UnsupportedOperationException()
     override fun episodeListParse(response: Response): List<SEpisode> = throw UnsupportedOperationException()
     override fun seasonListParse(response: Response): List<SAnime> = emptyList()
-    // Related dari extension tidak diimplementasikan; basis aplikasi
-    // mengklaim mendukung lalu memanggil parse ini tiap detail dibuka.
-    // Kosong = tidak ada related dari extension, related lewat
-    // pencarian tetap jalan, dan tidak ada exception di log.
-    override fun relatedAnimeListParse(response: Response): List<SAnime> = emptyList()
     override fun hosterListParse(response: Response): List<Hoster> = throw UnsupportedOperationException()
     override fun videoListParse(response: Response, hoster: Hoster): List<Video> =
         throw UnsupportedOperationException()
