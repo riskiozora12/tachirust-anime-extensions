@@ -26,11 +26,30 @@ class Samehadaku : IdAnimeSource() {
         query: String,
         filters: AnimeFilterList,
     ): AnimesPage {
-        val params = mutableListOf<String>()
-        if (query.isNotBlank()) params += "title=${encode(query)}"
-        selectedGenres(filters).forEach { params += "genre[]=${encode(it)}" }
-        if (params.isEmpty()) return getLatestUpdates(page)
-        return parseListing(fetchDocument(listUrl(page, params.joinToString("&"))))
+        val base = mutableListOf<String>()
+        if (query.isNotBlank()) base += "title=${encode(query)}"
+        selectedGenres(filters).forEach { base += "genre[]=${encode(it)}" }
+        selectedValues(filters, "Urutan").firstOrNull()?.let { base += "order=$it" }
+        // Status/Tipe di situs radio satu nilai; checklist multi di sini
+        // digabung union per nilai supaya centang banyak tetap bekerja.
+        val statuses = selectedValues(filters, "Status").ifEmpty { listOf(null) }
+        val types = selectedValues(filters, "Tipe").ifEmpty { listOf(null) }
+        if (base.isEmpty() && statuses == listOf(null) && types == listOf(null)) {
+            return getLatestUpdates(page)
+        }
+        val merged = mutableListOf<SAnime>()
+        var hasNext = false
+        for (status in statuses) {
+            for (type in types) {
+                val params = base.toMutableList()
+                status?.let { params += "status=${encode(it)}" }
+                type?.let { params += "type=${encode(it)}" }
+                val result = parseListing(fetchDocument(listUrl(page, params.joinToString("&"))))
+                merged += result.animes
+                hasNext = hasNext || result.hasNextPage
+            }
+        }
+        return AnimesPage(merged.distinctBy { it.url }, hasNext)
     }
 
     private fun listUrl(page: Int, query: String): String =
@@ -46,7 +65,7 @@ class Samehadaku : IdAnimeSource() {
                 url = path
                 title = element.selectFirst(".data .title h2")?.text()?.takeIf { it.isNotBlank() }
                     ?: link.attr("title")
-                thumbnail_url = coverUrl(
+                thumbnail_url = proxiedCoverUrl(
                     element.selectFirst("img.anmsa")?.imgUrl()
                         ?: element.selectFirst("img")?.imgUrl(),
                 )
@@ -69,8 +88,8 @@ class Samehadaku : IdAnimeSource() {
                 ?.removeSuffix(" Sub Indo")?.takeIf { it.isNotBlank() } ?: anime.title
             // Pertahankan thumbnail listing yang ringan; full-size
             // detail jadi background saja.
-            thumbnail_url = coverUrl(
-                anime.thumbnail_url ?: document.select("img").firstOrNull {
+            thumbnail_url = proxiedCoverUrl(
+                anime.thumbnail_url?.substringBefore("?tr=") ?: document.select("img").firstOrNull {
                     it.attr("alt").equals(title, ignoreCase = true)
                 }?.imgUrl(),
             )
@@ -218,7 +237,27 @@ class Samehadaku : IdAnimeSource() {
         throw Exception("Server ${hoster.hosterName} tidak memberi URL video langsung")
     }
 
-    override fun getFilterList(): AnimeFilterList = genreFilter(GENRES)
+    override fun getFilterList(): AnimeFilterList = filterList(
+        "Genre" to GENRES,
+        "Status" to listOf(
+            "Currently Airing" to "Currently Airing",
+            "Finished Airing" to "Finished Airing",
+        ),
+        "Tipe" to listOf(
+            "TV" to "TV",
+            "OVA" to "OVA",
+            "ONA" to "ONA",
+            "Special" to "Special",
+            "Movie" to "Movie",
+        ),
+        "Urutan" to listOf(
+            "Judul A-Z" to "title",
+            "Judul Z-A" to "titlereverse",
+            "Terbaru Update" to "update",
+            "Terbaru Ditambah" to "latest",
+            "Populer" to "popular",
+        ),
+    )
 
     companion object {
         private val GENRES = listOf(

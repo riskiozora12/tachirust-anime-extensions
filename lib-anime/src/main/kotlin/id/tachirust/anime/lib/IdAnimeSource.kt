@@ -91,7 +91,20 @@ abstract class IdAnimeSource : AnimeHttpSource() {
     protected fun coverUrl(url: String?): String? {
         if (url.isNullOrBlank()) return null
         if (url.contains("tr=")) return url
-        return url + if (url.contains("?")) "&tr=3" else "?tr=3"
+        return url + if (url.contains("?")) "&tr=4" else "?tr=4"
+    }
+
+    /**
+     * Cover lewat proxy gambar wsrv.nl: host asal (samehadaku.casa,
+     * image.tmdb.org) kosong di HP user padahal sehat dari VM, wsrv
+     * terbukti 200 untuk keduanya. MiniOppai TIDAK lewat sini, domainnya
+     * ditolak policy wsrv.
+     */
+    protected fun proxiedCoverUrl(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        if (url.contains("wsrv.nl")) return url
+        val encoded = URLEncoder.encode(url, "UTF-8")
+        return "https://wsrv.nl/?url=$encoded&w=300&output=jpg&tr=4"
     }
 
     protected fun encode(query: String): String = URLEncoder.encode(query, "UTF-8")
@@ -103,23 +116,30 @@ abstract class IdAnimeSource : AnimeHttpSource() {
         return match?.groupValues?.get(1)?.toFloatOrNull() ?: -1f
     }
 
-    /** Filter genre checklist (centang), bukan pilih satu. */
-    protected fun genreFilter(genres: List<Pair<String, String>>): AnimeFilterList {
-        if (genres.isEmpty()) return AnimeFilterList()
-        return AnimeFilterList(
-            GenreGroup(genres.map { GenreCheckBox(it.first, it.second) }),
+    /** Semua filter checklist (centang) multi-select, bukan pilih satu. */
+    protected fun genreFilter(genres: List<Pair<String, String>>): AnimeFilterList =
+        filterList("Genre" to genres)
+
+    protected fun filterList(vararg groups: Pair<String, List<Pair<String, String>>>): AnimeFilterList =
+        AnimeFilterList(
+            groups.filter { it.second.isNotEmpty() }.map { (title, options) ->
+                FilterGroup(title, options.map { FilterCheckBox(it.first, it.second) })
+            },
         )
+
+    class FilterCheckBox(name: String, val slug: String) : AnimeFilter.CheckBox(name)
+
+    class FilterGroup(title: String, boxes: List<FilterCheckBox>) :
+        AnimeFilter.Group<FilterCheckBox>(title, boxes)
+
+    protected fun selectedValues(filters: AnimeFilterList, title: String): List<String> {
+        val group = filters.filterIsInstance<AnimeFilter.Group<*>>()
+            .firstOrNull { it.name == title } ?: return emptyList()
+        return group.state.filterIsInstance<FilterCheckBox>().filter { it.state }.map { it.slug }
     }
 
-    class GenreCheckBox(name: String, val slug: String) : AnimeFilter.CheckBox(name)
-
-    class GenreGroup(boxes: List<GenreCheckBox>) :
-        AnimeFilter.Group<GenreCheckBox>("Genre", boxes)
-
-    protected fun selectedGenres(filters: AnimeFilterList): List<String> {
-        val group = filters.filterIsInstance<AnimeFilter.Group<*>>().firstOrNull() ?: return emptyList()
-        return group.state.filterIsInstance<GenreCheckBox>().filter { it.state }.map { it.slug }
-    }
+    protected fun selectedGenres(filters: AnimeFilterList): List<String> =
+        selectedValues(filters, "Genre")
 
     /**
      * Ambil URL video langsung dari HTML embed: m3u8/mp4 polos,
@@ -230,6 +250,34 @@ abstract class IdAnimeSource : AnimeHttpSource() {
         )
     }
 
+    /**
+     * Extractor DoodStream dan klonnya (playmogo dll): halaman embed
+     * memuat $.get('/pass_md5/<hash>/<token>'), responsnya prefix URL
+     * video; URL final = prefix + 10 karakter acak + ?token=&expiry=.
+     */
+    protected suspend fun extractDoodVideos(
+        embedUrl: String,
+        title: String,
+        referer: String,
+    ): List<Video> {
+        val html = fetchString(embedUrl, videoHeaders(referer))
+        val pass = Regex("""/pass_md5/[^"'\s]+""").find(html)?.value ?: return emptyList()
+        val origin = Regex("""^https?://[^/]+""").find(embedUrl)?.value ?: return emptyList()
+        val prefix = fetchString(origin + pass, videoHeaders(embedUrl)).trim()
+        if (!prefix.startsWith("http")) return emptyList()
+        val token = pass.substringAfterLast("/")
+        val random = (1..10).map { DOOD_CHARS.random() }.joinToString("")
+        val expiry = System.currentTimeMillis()
+        return listOf(
+            Video(
+                videoUrl = "$prefix$random?token=$token&expiry=$expiry",
+                videoTitle = title,
+                headers = videoHeaders(embedUrl),
+                initialized = true,
+            ),
+        )
+    }
+
     protected fun videoHeaders(referer: String): Headers = Headers.Builder()
         .add("Referer", referer)
         .add("User-Agent", headers["User-Agent"] ?: DEFAULT_UA)
@@ -259,6 +307,8 @@ abstract class IdAnimeSource : AnimeHttpSource() {
             """eval\(function\(p,a,c,k,e,[dr]\).*?\}\('(.*)',(\d+),(\d+),'([^']*)'\.split\('\|'\)""",
             RegexOption.DOT_MATCHES_ALL,
         )
+        private const val DOOD_CHARS =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
         const val DEFAULT_UA =
             "Mozilla/5.0 (Linux; Android 11; Redmi 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
     }

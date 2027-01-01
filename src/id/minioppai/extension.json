@@ -1,1 +1,1 @@
-{"className":".MiniOppai","contentWarning":"NSFW","name":"MiniOppai (TachiRust)","pkg":"eu.kanade.tachiyomi.animeextension.id.minioppaitr","slug":"minioppai","sources":[{"baseUrl":"https://minioppai.org","name":"MiniOppai","versionId":2}],"versionCode":3}
+{"className": ".MiniOppai", "contentWarning": "NSFW", "name": "MiniOppai (TachiRust)", "pkg": "eu.kanade.tachiyomi.animeextension.id.minioppaitr", "slug": "minioppai", "sources": [{"baseUrl": "https://minioppai.org", "name": "MiniOppai", "versionId": 2}], "versionCode": 4}

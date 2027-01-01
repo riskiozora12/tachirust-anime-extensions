@@ -17,12 +17,19 @@ class MiniOppai : IdAnimeSource() {
     override val baseUrl: String = "https://minioppai.org"
 
     /**
-     * Thumbnail listing dari Photon Jetpack (i0-i3.wp.com) hilang di HP
-     * padahal HTML situs termuat; pakai origin minioppai.org sendiri
-     * (host yang sama, terbukti 200 dengan UA browser dari headersBuilder).
+     * Cover lewat Photon Jetpack (i0-i3.wp.com) ukuran kecil: origin
+     * minioppai.org kosong di HP user dan wsrv menolak domain ini,
+     * Photon terbukti 200 dan CDN-nya beda host dari situs.
      */
-    private fun String?.fixThumb(): String? =
-        this?.replace(Regex("""^https://i\d+\.wp\.com/"""), "https://")
+    private fun String?.fixThumb(): String? {
+        val url = this ?: return null
+        val photon = if (url.contains(".wp.com/")) {
+            url
+        } else {
+            url.replace("https://minioppai.org/", "https://i0.wp.com/minioppai.org/")
+        }
+        return photon.substringBefore("?") + "?w=300"
+    }
 
     override suspend fun getPopularAnime(page: Int): AnimesPage {
         val url = if (page <= 1) "$baseUrl/populars/" else "$baseUrl/populars/page/$page/"
@@ -39,22 +46,40 @@ class MiniOppai : IdAnimeSource() {
         query: String,
         filters: AnimeFilterList,
     ): AnimesPage {
-        val genres = selectedGenres(filters)
-        return when {
-            genres.isNotEmpty() -> {
-                val params = genres.joinToString("&") { "genre[]=${encode(it)}" }
-                parseListing(fetchDocument("$baseUrl/anime/?page=$page&$params"))
-            }
-            query.isNotBlank() -> {
-                val url = if (page <= 1) {
-                    "$baseUrl/?s=${encode(query)}"
-                } else {
-                    "$baseUrl/page/$page/?s=${encode(query)}"
-                }
-                parseListing(fetchDocument(url))
-            }
-            else -> getLatestUpdates(page)
+        val params = mutableListOf("page=$page")
+        if (query.isNotBlank()) params += "s=${encode(query)}"
+        selectedGenres(filters).forEach { params += "genre[]=${encode(it)}" }
+        selectedValues(filters, "Tahun").forEach { params += "season[]=$it" }
+        selectedValues(filters, "Studio").forEach { params += "studio[]=${encode(it)}" }
+        // Status/Tipe/Sub/Urutan radio satu nilai di situs; checklist
+        // multi digabung union per kombinasi nilai.
+        val statuses = selectedValues(filters, "Status").ifEmpty { listOf(null) }
+        val types = selectedValues(filters, "Tipe").ifEmpty { listOf(null) }
+        val subs = selectedValues(filters, "Sub").ifEmpty { listOf(null) }
+        selectedValues(filters, "Urutan").firstOrNull()?.let { params += "order=$it" }
+        if (params.size == 1 && statuses == listOf(null) &&
+            types == listOf(null) && subs == listOf(null)
+        ) {
+            return getLatestUpdates(page)
         }
+        val merged = mutableListOf<SAnime>()
+        var hasNext = false
+        for (status in statuses) {
+            for (type in types) {
+                for (sub in subs) {
+                    val all = params.toMutableList()
+                    status?.let { all += "status=$it" }
+                    type?.let { all += "type=${encode(it)}" }
+                    sub?.let { all += "sub=$it" }
+                    val result = parseListing(
+                        fetchDocument("$baseUrl/anime/?${all.joinToString("&")}"),
+                    )
+                    merged += result.animes
+                    hasNext = hasNext || result.hasNextPage
+                }
+            }
+        }
+        return AnimesPage(merged.distinctBy { it.url }, hasNext)
     }
 
     private fun parseListing(document: Document): AnimesPage {
@@ -212,9 +237,119 @@ class MiniOppai : IdAnimeSource() {
         throw Exception("Server ${hoster.hosterName} tidak memberi URL video langsung")
     }
 
-    override fun getFilterList(): AnimeFilterList = genreFilter(GENRES)
+    override fun getFilterList(): AnimeFilterList = filterList(
+        "Genre" to GENRES,
+        "Tahun" to (2026 downTo 2001).map { it.toString() to it.toString() },
+        "Studio" to STUDIOS,
+        "Status" to listOf(
+            "Ongoing" to "ongoing",
+            "Completed" to "completed",
+            "Upcoming" to "upcoming",
+            "Hiatus" to "hiatus",
+        ),
+        "Tipe" to listOf(
+            "TV Series" to "tv",
+            "OVA" to "ova",
+            "Movie" to "movie",
+            "Live Action" to "live action",
+            "Special" to "special",
+            "BD" to "bd",
+            "ONA" to "ona",
+            "Music" to "music",
+        ),
+        "Sub" to listOf(
+            "Sub" to "sub",
+            "Dub" to "dub",
+            "RAW" to "raw",
+        ),
+        "Urutan" to listOf(
+            "A-Z" to "title",
+            "Z-A" to "titlereverse",
+            "Terbaru Update" to "update",
+            "Terbaru Ditambah" to "latest",
+            "Populer" to "popular",
+            "Rating" to "rating",
+        ),
+    )
 
     companion object {
+        private val STUDIOS = listOf(
+            "Anime Antenna Iinkai" to "anime-antenna-iinkai",
+            "Ark" to "ark",
+            "Arms" to "arms",
+            "AtoriE" to "atorie",
+            "AXsiZ" to "axsiz",
+            "Big Wing" to "big-wing",
+            "Blue bread" to "blue-bread",
+            "BreakBottle" to "breakbottle",
+            "Circle Tribute" to "circle-tribute",
+            "Collaboration Works" to "collaboration-works",
+            "Concept Films" to "concept-films",
+            "Dream Entertainment" to "dream-entertainment",
+            "Executive Decision" to "executive-decision",
+            "feel." to "feel",
+            "Flavors Soft" to "flavors-soft",
+            "G-Lam" to "g-lam",
+            "Hoods Entertainment" to "hoods-entertainment",
+            "Ishibashi Planning" to "ishibashi-planning",
+            "Jumondo" to "jumondo",
+            "Jumondou" to "jumondou",
+            "Kantou Douga Kai" to "kantou-douga-kai",
+            "Kazuki Production" to "kazuki-production",
+            "Kyushu Network Animation" to "kyushu-network-animation",
+            "Lyrics" to "lyrics",
+            "Maboroshi Koubou" to "maboroshi-koubou",
+            "Magic Bus" to "magic-bus",
+            "Majin" to "majin",
+            "MB planning" to "mb-planning",
+            "MoMo Production" to "momo-production",
+            "Mousou Senka" to "mousou-senka",
+            "Namu Animation" to "namu-animation",
+            "New Generation" to "new-generation",
+            "Nihikime no Dozeu" to "nihikime-no-dozeu",
+            "Nur" to "nur",
+            "Office No. 8" to "office-no-8",
+            "Office Take Off" to "office-take-off",
+            "Office TakeOut" to "office-takeout",
+            "Oz Inc." to "oz-inc",
+            "Passione" to "passione",
+            "Peak Hunt" to "peak-hunt",
+            "PoRO" to "poro",
+            "Public Enemies" to "public-enemies",
+            "Quad" to "quad",
+            "Rabbit Gate" to "rabbit-gate",
+            "Ryuu M's" to "ryuu-ms",
+            "Saber Works" to "saber-works",
+            "Schoolzone" to "schoolzone",
+            "SELFISH" to "selfish",
+            "Seven" to "seven",
+            "Shindeban Film" to "shindeban-film",
+            "Shinkuukan" to "shinkuukan",
+            "Shion" to "shion",
+            "Silver" to "silver",
+            "Staple Entertainment" to "staple-entertainment",
+            "Studio 1st" to "studio-1st",
+            "Studio 9 Maiami" to "studio-9-maiami",
+            "Studio Eromatick" to "studio-eromatick",
+            "Studio Fantasia" to "studio-fantasia",
+            "Studio Gokumi" to "studio-gokumi",
+            "Studio Hokiboshi" to "studio-hokiboshi",
+            "Studio Jam" to "studio-jam",
+            "Studio LEO" to "studio-leo",
+            "Studio March" to "studio-march",
+            "Studio Prokion" to "studio-prokion",
+            "Studio Soul" to "studio-soul",
+            "Studio SUNHAN" to "studio-sunhan",
+            "Studio Ten Carat" to "studio-ten-carat",
+            "Suzuki Mirano" to "suzuki-mirano",
+            "T-Rex" to "t-rex",
+            "Teatro Nishi Tokyo Studio" to "teatro-nishi-tokyo-studio",
+            "Tryforce" to "tryforce",
+            "XTER" to "xter",
+            "Y.O.U.C" to "y-o-u-c",
+            "Zero-G" to "zero-g",
+        )
+
         private val GENRES = listOf(
             "Action" to "action",
             "Adventure" to "adventure",
