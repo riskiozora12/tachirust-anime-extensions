@@ -140,7 +140,7 @@ class Oploverz : IdAnimeSource() {
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
         val html = fetchString(hoster.hosterUrl, apiHeaders)
         // Filedon: data-page JSON props.url = mp4 langsung bertanda tangan.
-        val unescaped = html.replace("&quot;", "\"").replace("\/", "/")
+        val unescaped = html.replace("&quot;", "\"").replace("\\/", "/")
         val propsUrl = Regex(""""url"\s*:\s*"(https?://[^"]+\.mp4[^"]*)"""")
             .find(unescaped)?.groupValues?.get(1)?.replace("&amp;", "&")
         if (!propsUrl.isNullOrBlank()) {
