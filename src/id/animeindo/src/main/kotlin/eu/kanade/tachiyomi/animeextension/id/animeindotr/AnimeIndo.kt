@@ -71,7 +71,12 @@ class AnimeIndo : IdAnimeSource() {
         return SAnime.create().apply {
             url = anime.url
             title = document.selectFirst("h1")?.text()?.takeIf { it.isNotBlank() } ?: anime.title
-            thumbnail_url = document.selectFirst("img[data-src]")?.imgUrl() ?: anime.thumbnail_url
+            val poster = document.selectFirst("img[src*=/uploads/poster/]")?.imgUrl()
+                ?: anime.thumbnail_url
+            thumbnail_url = poster
+            background_url = document.selectFirst("meta[property=og:image]")
+                ?.attr("content")?.takeIf { it.isNotBlank() }?.let { absUrl(it) }
+                ?: poster
             description = document.select("p").map { it.text() }
                 .filter { it.length > 80 }
                 .maxByOrNull { it.length }
@@ -119,7 +124,10 @@ class AnimeIndo : IdAnimeSource() {
         val regex = Regex(
             """"label"\s*:\s*"([^"]+)"\s*,\s*"type"\s*:\s*"([^"]+)"\s*,\s*"link"\s*:\s*"([^"]+)"""",
         )
-        val hosters = regex.findAll(html.replace("\\/", "/")).map { match ->
+        // Daftar server ada di wire:snapshot Livewire dengan kutip
+        // ter-encode &quot; — wajib di-unescape dulu, kalau tidak nol server.
+        val unescaped = html.replace("&quot;", "\"").replace("\\/", "/")
+        val hosters = regex.findAll(unescaped).map { match ->
             Hoster(
                 hosterUrl = match.groupValues[3],
                 hosterName = match.groupValues[1],
@@ -130,18 +138,42 @@ class AnimeIndo : IdAnimeSource() {
         if (hosters.isEmpty()) {
             throw Exception("Tidak ada server video di halaman episode AnimeIndo")
         }
-        return hosters
+        // Player mengambil server pertama: KUMA (terbukti 206) dulu,
+        // lalu mp4 lain, embed JS/mati terakhir.
+        return hosters.sortedBy { hoster ->
+            when {
+                hoster.hosterName.contains("KUMA", true) -> 0
+                hoster.internalData == "mp4" -> 1
+                else -> 2
+            }
+        }
     }
 
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
-        val embedHtml = fetchString(hoster.hosterUrl)
+        val embedHtml = fetchString(hoster.hosterUrl, videoHeaders("$baseUrl/"))
         val direct = extractDirectVideos(embedHtml, hoster.hosterName, hoster.hosterUrl)
         if (direct.isNotEmpty()) return direct
+        // Server KUMA: <source src="https://...r2.../..."> tanpa akhiran
+        // .mp4, regex media polos melewatkannya.
+        val sourceSrc = Regex("""<source[^>]+src=["']([^"']+)["']""")
+            .find(embedHtml)?.groupValues?.get(1)?.replace("&amp;", "&")
+        if (!sourceSrc.isNullOrBlank() && sourceSrc.startsWith("http")) {
+            return listOf(
+                Video(
+                    videoUrl = sourceSrc,
+                    videoTitle = hoster.hosterName,
+                    headers = videoHeaders(hoster.hosterUrl),
+                    initialized = true,
+                ),
+            )
+        }
         // Embed hoster: ikuti iframe satu tingkat.
         val iframe = Regex("""<iframe[^>]+src=["']([^"']+)["']""")
             .find(embedHtml)?.groupValues?.get(1)?.replace("&amp;", "&")
         if (!iframe.isNullOrBlank()) {
-            val iframeHtml = runCatching { fetchString(absUrl(iframe)) }.getOrNull()
+            val iframeHtml = runCatching {
+                fetchString(absUrl(iframe), videoHeaders(hoster.hosterUrl))
+            }.getOrNull()
             if (iframeHtml != null) {
                 val videos = extractDirectVideos(iframeHtml, hoster.hosterName, iframe)
                 if (videos.isNotEmpty()) return videos

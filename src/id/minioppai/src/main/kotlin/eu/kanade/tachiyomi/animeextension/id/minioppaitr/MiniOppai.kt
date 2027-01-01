@@ -16,6 +16,14 @@ class MiniOppai : IdAnimeSource() {
     override val name: String = "MiniOppai"
     override val baseUrl: String = "https://minioppai.org"
 
+    /**
+     * Thumbnail listing dari Photon Jetpack (i0-i3.wp.com) hilang di HP
+     * padahal HTML situs termuat; pakai origin minioppai.org sendiri
+     * (host yang sama, terbukti 200 dengan UA browser dari headersBuilder).
+     */
+    private fun String?.fixThumb(): String? =
+        this?.replace(Regex("""^https://i\d+\.wp\.com/"""), "https://")
+
     override suspend fun getPopularAnime(page: Int): AnimesPage {
         val url = if (page <= 1) "$baseUrl/populars/" else "$baseUrl/populars/page/$page/"
         return parseListing(fetchDocument(url))
@@ -57,8 +65,8 @@ class MiniOppai : IdAnimeSource() {
                 url = path
                 title = link.selectFirst(".tt h2")?.text()?.takeIf { it.isNotBlank() }
                     ?: link.attr("title")
-                thumbnail_url = link.selectFirst(".limit img")?.imgUrl()
-                    ?: link.selectFirst("img")?.imgUrl()
+                thumbnail_url = (link.selectFirst(".limit img")?.imgUrl()
+                    ?: link.selectFirst("img")?.imgUrl()).fixThumb()
             }
         }.distinctBy { it.url }
         val hasNext = document.select("a.next, .pagination a:contains(Selanjutnya)")
@@ -77,7 +85,7 @@ class MiniOppai : IdAnimeSource() {
             url = anime.url
             title = document.selectFirst(".infox h1.entry-title")?.text()
                 ?.takeIf { it.isNotBlank() } ?: anime.title
-            thumbnail_url = document.selectFirst(".thumb img")?.imgUrl()
+            thumbnail_url = document.selectFirst(".thumb img")?.imgUrl().fixThumb()
                 ?: anime.thumbnail_url
             description = document.selectFirst(".entry-content[itemprop=description]")
                 ?.text()
@@ -130,6 +138,9 @@ class MiniOppai : IdAnimeSource() {
             }.getOrNull() ?: return@forEach
             val iframe = Jsoup.parse(decoded).selectFirst("iframe[src]")?.attr("src")
                 ?: return@forEach
+            // Abyss config-nya terenkripsi, belum ada extractor: jangan
+            // tampilkan sebagai server mati yang membingungkan.
+            if (iframe.contains("abyssplayer.com")) return@forEach
             hosters += Hoster(
                 hosterUrl = absUrl(iframe),
                 hosterName = option.text().trim().takeIf { it.isNotBlank() } ?: "Mirror",
@@ -167,13 +178,24 @@ class MiniOppai : IdAnimeSource() {
         val html = fetchString(hoster.hosterUrl, videoHeaders("$baseUrl/"))
         val direct = extractDirectVideos(html, hoster.hosterName, hoster.hosterUrl)
         if (direct.isNotEmpty()) return direct
-        // Streampai: config packed eval(...) — URL mp4/vtt masih terbaca regex
-        // sesudah unescape sederhana.
-        val unescaped = html.replace("\\/", "/")
+        // Streampai: config packed eval(...) — wajib di-unpack dulu,
+        // URL mp4/vtt terpecah di kamus kata kemasannya.
+        val unescaped = unpackPackedJs(html).replace("\\/", "/")
         val mp4 = Regex("""https?://[^\s"'\\]+\.mp4[^\s"'\\]*""")
             .findAll(unescaped).map { it.value }.distinct().toList()
-        val vtt = Regex("""https?://[^\s"'\\]+\.vtt[^\s"'\\]*""")
-            .find(unescaped)?.value?.replace("%20", " ")
+        // VTT Streampai relatif (/uploads/subtitles/....vtt) di host embed.
+        val vttRaw = Regex("""(?:https?://[^\s"'\\]+|/[^\s"'\\]+)\.vtt[^\s"'\\]*""")
+            .find(unescaped)?.value
+        val vtt = vttRaw?.let { raw ->
+            val absolute = if (raw.startsWith("http")) {
+                raw
+            } else {
+                val origin = Regex("""^https?://[^/]+""").find(hoster.hosterUrl)?.value
+                    ?: return@let null
+                origin + raw
+            }
+            absolute.replace(" ", "%20")
+        }
         if (mp4.isNotEmpty()) {
             return mp4.map { url ->
                 Video(

@@ -31,6 +31,15 @@ abstract class IdAnimeSource : AnimeHttpSource() {
     override val versionId: Int = 2
     override val supportsLatest: Boolean = true
 
+    /**
+     * Header sumber dipakai aplikasi juga untuk memuat cover
+     * (AnimeImageFetcher memakai source.headers). Tanpa Referer,
+     * thumbnail yang dilindungi hotlink ditolak CDN dan gambar kosong.
+     */
+    override fun headersBuilder(): Headers.Builder = super.headersBuilder()
+        .set("User-Agent", DEFAULT_UA)
+        .add("Referer", "$baseUrl/")
+
     protected suspend fun fetchDocument(url: String, extraHeaders: Headers? = null): Document {
         val request = GET(url, extraHeaders ?: headers)
         return client.newCall(request).awaitSuccess().asJsoup()
@@ -102,9 +111,44 @@ abstract class IdAnimeSource : AnimeHttpSource() {
      * Ambil URL video langsung dari HTML embed: m3u8/mp4 polos,
      * termasuk yang lolos escape JSON (\/).
      */
+    /**
+     * Buka kemasan eval(function(p,a,c,k,e,d){...}) ala Dean Edwards
+     * yang dipakai player seperti Streampai: URL video terpecah di
+     * kamus kata, regex mp4 polos tidak akan pernah menemukannya.
+     * Mengembalikan teks hasil unpack, atau html apa adanya bila
+     * tidak ada kemasan yang cocok.
+     */
+    protected fun unpackPackedJs(html: String): String {
+        val match = PACKED_REGEX.find(html) ?: return html
+        val payload = match.groupValues[1].replace("\\'", "'").replace("\\\\", "\\")
+        val radix = match.groupValues[2].toIntOrNull() ?: return html
+        val count = match.groupValues[3].toIntOrNull() ?: return html
+        val words = match.groupValues[4].split("|")
+        if (radix !in 2..62 || count <= 0) return html
+        val dictionary = HashMap<String, String>(count)
+        for (i in 0 until count) {
+            val key = encodePackedToken(i, radix)
+            val word = words.getOrNull(i).orEmpty()
+            dictionary[key] = word.ifEmpty { key }
+        }
+        return TOKEN_REGEX.replace(payload) { token ->
+            dictionary[token.value] ?: token.value
+        }
+    }
+
+    private fun encodePackedToken(value: Int, radix: Int): String {
+        if (value < radix) return PACKED_CHARS[value].toString()
+        return encodePackedToken(value / radix, radix) + PACKED_CHARS[value % radix]
+    }
+
     protected fun extractDirectVideos(html: String, title: String, referer: String): List<Video> {
-        val unescaped = html.replace("\\/", "/").replace("\\u0026", "&")
-        val regex = Regex("""https?://[^\s"'<>\\]+?\.(?:m3u8|mp4)(?:\?[^\s"'<>\\]*)?""")
+        val unescaped = unpackPackedJs(html)
+            .replace("\\/", "/")
+            .replace("\\u0026", "&")
+            .replace("&quot;", "\"")
+            .replace("&#039;", "'")
+            .replace("&amp;", "&")
+        val regex = Regex("""https?://[^\s"'<>\\]+?\.(?:m3u8|mp4)(?:\?[^\s"'<>\\]*)?(?=["'\s<>\\]|$)""")
         val videoHeaders = Headers.Builder()
             .add("Referer", referer)
             .add("User-Agent", headers["User-Agent"] ?: DEFAULT_UA)
@@ -117,6 +161,34 @@ abstract class IdAnimeSource : AnimeHttpSource() {
                     videoUrl = url,
                     videoTitle = title,
                     headers = videoHeaders,
+                    initialized = true,
+                )
+            }
+            .toList()
+    }
+
+    /**
+     * Extractor Blogspot/Blogger video.g: URL googlevideo ada di
+     * streamingData.formats (itag 18 = mp4 gabungan) tapi double-escaped.
+     * URL googlevideo lain (sabr/ump) bukan video utuh, jangan diambil.
+     */
+    protected fun extractBloggerVideos(html: String, title: String, referer: String): List<Video> {
+        val unescaped = html
+            .replace("&quot;", "\"")
+            .replace("\\u0026", "&")
+            .replace("\\u003d", "=")
+            .replace("\\/", "/")
+            .replace("\\\"", "\"")
+        val regex = Regex("""https?://[^\s"'<>\\]+googlevideo\.com[^\s"'<>\\]*""")
+        return regex.findAll(unescaped)
+            .map { it.value }
+            .filter { it.contains("itag=18") || it.contains("itag%3D18") }
+            .distinct()
+            .map { url ->
+                Video(
+                    videoUrl = url,
+                    videoTitle = title,
+                    headers = videoHeaders(referer),
                     initialized = true,
                 )
             }
@@ -145,6 +217,13 @@ abstract class IdAnimeSource : AnimeHttpSource() {
     override fun videoUrlParse(response: Response): String = throw UnsupportedOperationException()
 
     companion object {
+        private const val PACKED_CHARS =
+            "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        private val TOKEN_REGEX = Regex("""\b\w+\b""")
+        private val PACKED_REGEX = Regex(
+            """eval\(function\(p,a,c,k,e,[dr]\).*?\}\('(.*)',(\d+),(\d+),'([^']*)'\.split\('\|'\)""",
+            RegexOption.DOT_MATCHES_ALL,
+        )
         const val DEFAULT_UA =
             "Mozilla/5.0 (Linux; Android 11; Redmi 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
     }

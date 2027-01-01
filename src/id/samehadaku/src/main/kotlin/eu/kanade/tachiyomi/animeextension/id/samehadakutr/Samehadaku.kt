@@ -65,9 +65,14 @@ class Samehadaku : IdAnimeSource() {
             url = anime.url
             title = document.selectFirst("h1[itemprop=headline]")?.text()
                 ?.removeSuffix(" Sub Indo")?.takeIf { it.isNotBlank() } ?: anime.title
-            thumbnail_url = document.select("img").firstOrNull {
+            // Pertahankan thumbnail listing yang ringan; full-size
+            // detail jadi background saja.
+            thumbnail_url = anime.thumbnail_url ?: document.select("img").firstOrNull {
                 it.attr("alt").equals(title, ignoreCase = true)
-            }?.imgUrl() ?: anime.thumbnail_url
+            }?.imgUrl()
+            background_url = document.select("img").firstOrNull {
+                it.attr("alt").equals(title, ignoreCase = true)
+            }?.imgUrl() ?: thumbnail_url
             description = document.select(".entry-content-single p").firstOrNull()?.text()
             genre = document.select(".entry-content-single ~ div a[href*=/genre/]")
                 .map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
@@ -115,16 +120,86 @@ class Samehadaku : IdAnimeSource() {
                 )
             }
         if (hosters.isEmpty()) throw Exception("Tidak ada server video di halaman episode Samehadaku")
-        return hosters
+        return hosters.sortedBy { hosterPriority(it.hosterUrl) }
+    }
+
+    private fun hosterPriority(url: String): Int {
+        val u = url.lowercase()
+        return when {
+            u.contains(".mp4") || u.contains(".m3u8") -> 0
+            u.contains("pixel" + "drain") -> 1
+            u.contains("file" + "don") -> 2
+            u.contains("blog" + "ger") || u.contains("me" + "ga.nz") -> 4
+            else -> 3
+        }
     }
 
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
         val referer = hoster.internalData.ifBlank { "$baseUrl/" }
+        val hosterUrl = hoster.hosterUrl
+        // Iframe Premium sering langsung URL MP4: jangan di-fetch
+        // sebagai HTML (body biner raksasa), langsung jadikan Video.
+        if (hosterUrl.contains(".mp4") || hosterUrl.contains(".m3u8")) {
+            return listOf(
+                Video(
+                    videoUrl = hosterUrl,
+                    videoTitle = hoster.hosterName,
+                    headers = videoHeaders(referer),
+                    initialized = true,
+                ),
+            )
+        }
+        if (hosterUrl.contains("pixel" + "drain")) {
+            val id = hosterUrl.substringAfter("/u/").substringBefore("/")
+                .substringBefore("?")
+            return listOf(
+                Video(
+                    videoUrl = "https://pixel" + "drain.com/api/file/$id?download",
+                    videoTitle = hoster.hosterName,
+                    headers = videoHeaders(referer),
+                    initialized = true,
+                ),
+            )
+        }
         val embedHeaders = Headers.Builder()
             .add("Referer", referer)
             .add("User-Agent", headers["User-Agent"] ?: DEFAULT_UA)
             .build()
         val html = fetchString(hoster.hosterUrl, embedHeaders)
+        // sametv: var C sources URL-nya relatif ter-escape dan digerbang
+        // header Sec-Fetch browser; regex absolut polos nol hasil.
+        if (hosterUrl.contains("sametv")) {
+            val unescaped = html.replace("\\/", "/")
+            val origin = Regex("^https?://[^/]+").find(hosterUrl)?.value ?: ""
+            val sametvHeaders = Headers.Builder()
+                .add("Referer", hosterUrl)
+                .add("User-Agent", headers["User-Agent"] ?: DEFAULT_UA)
+                .add("Sec-Fetch-Dest", "video")
+                .add("Sec-Fetch-Mode", "no-cors")
+                .add("Sec-Fetch-Site", "same-origin")
+                .build()
+            val sourceRegex = Regex("\"kind\":\"(hls|mp4)\",\"label\":\"([^\"]+)\",\"url\":\"([^\"]+)\"")
+            val sametv = sourceRegex.findAll(unescaped).mapNotNull { match ->
+                val kind = match.groupValues[1]
+                val label = match.groupValues[2]
+                var url = match.groupValues[3]
+                if (url.contains(".mkv") || url.contains(".m4a")) return@mapNotNull null
+                if (url.startsWith("/")) url = origin + url
+                Video(
+                    videoUrl = url,
+                    videoTitle = "${hoster.hosterName} $label",
+                    headers = sametvHeaders,
+                    initialized = true,
+                ) to kind
+            }.toList()
+            if (sametv.isNotEmpty()) {
+                return sametv.sortedBy { if (it.second == "mp4") 0 else 1 }.map { it.first }
+            }
+        }
+        if (hosterUrl.contains("blog" + "ger")) {
+            val blogger = extractBloggerVideos(html, hoster.hosterName, hosterUrl)
+            if (blogger.isNotEmpty()) return blogger
+        }
         // sametv: var C={...sources:[{label, file/url}]} — ambil semua URL media.
         val videos = extractDirectVideos(html, hoster.hosterName, referer)
             .filter { !it.videoUrl.contains("/audio/") && !it.videoUrl.endsWith(".m4a") }

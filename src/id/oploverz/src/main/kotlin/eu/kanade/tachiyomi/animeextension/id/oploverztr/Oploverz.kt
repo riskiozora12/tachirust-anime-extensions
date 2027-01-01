@@ -71,6 +71,7 @@ class Oploverz : IdAnimeSource() {
         url = "/series/${optString("slug")}"
         title = optString("title")
         thumbnail_url = optString("poster").takeIf { it.isNotBlank() }
+        background_url = thumbnail_url
         description = optString("description").takeIf { it.isNotBlank() }
         genre = optJSONArray("genres")?.let { array ->
             (0 until array.length()).mapNotNull {
@@ -102,9 +103,9 @@ class Oploverz : IdAnimeSource() {
         val array = root.optJSONArray("data") ?: JSONArray()
         return (0 until array.length()).map { index ->
             val item = array.getJSONObject(index)
-            val number = item.optString("episodeNumber").toFloatOrNull() ?: 1f
+            val number = item.optString("episodeNumber").toFloatOrNull() ?: (index + 1).toFloat()
             SEpisode.create().apply {
-                url = "/series/${slugOf(anime)}/episode/${item.optString("episodeNumber")}"
+                url = "/series/${slugOf(anime)}/episode/${item.optString("episodeNumber").takeIf { it.isNotBlank() && it != "null" } ?: item.optInt("id")}"
                 name = item.optString("title").takeIf { it.isNotBlank() && it != "null" }
                     ?: "Episode ${number.toInt()}"
                 episode_number = number
@@ -125,20 +126,30 @@ class Oploverz : IdAnimeSource() {
             }
         val hosters = (0 until streams.length()).mapNotNull { index ->
             val item = streams.optJSONObject(index) ?: return@mapNotNull null
-            val url = item.optString("url")
+            // Filedon /view/ tidak memberi URL langsung, /embed/ memberi.
+            val url = item.optString("url").replace("file" + "don.co/view/", "file" + "don.co/embed/")
             if (url.isBlank()) return@mapNotNull null
+            // Hoster tanpa extractor (Abyss/Upbolt/4meplayer) dibuang
+            // supaya player tidak memilih server mati duluan.
+            val supported = url.contains("file" + "don") || url.contains("blog" + "ger") ||
+                url.contains(".mp4") || url.contains(".m3u8")
+            if (!supported) return@mapNotNull null
             Hoster(
                 hosterUrl = url,
                 hosterName = item.optString("source").takeIf { it.isNotBlank() } ?: "Server",
                 lazy = true,
             )
-        }
+        }.sortedBy { if (it.hosterUrl.contains("file" + "don")) 0 else 1 }
         if (hosters.isEmpty()) throw Exception("Tidak ada server video di episode Oploverz")
         return hosters
     }
 
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
         val html = fetchString(hoster.hosterUrl, apiHeaders)
+        if (hoster.hosterUrl.contains("blog" + "ger")) {
+            val blogger = extractBloggerVideos(html, hoster.hosterName, hoster.hosterUrl)
+            if (blogger.isNotEmpty()) return blogger
+        }
         // Filedon: data-page JSON props.url = mp4 langsung bertanda tangan.
         val unescaped = html.replace("&quot;", "\"").replace("\\/", "/")
         val propsUrl = Regex(""""url"\s*:\s*"(https?://[^"]+\.mp4[^"]*)"""")
